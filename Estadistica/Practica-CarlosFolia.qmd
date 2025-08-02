@@ -1,0 +1,353 @@
+---
+format: html
+editor: visual
+  markdown: 
+    wrap: 72
+---
+
+Vasmos a cargar el dataset de AirBnB descargado de [aquí](https://public.opendatasoft.com/explore/dataset/airbnb-listings/export/?disjunctive.host_verifications&disjunctive.amenities&disjunctive.features&q=Madrid&dataChart=eyJxdWVyaWVzIjpbeyJjaGFydHMiOlt7InR5cGUiOiJjb2x1bW4iLCJmdW5jIjoiQ09VTlQiLCJ5QXhpcyI6Imhvc3RfbGlzdGluZ3NfY291bnQiLCJzY2llbnRpZmljRGlzcGxheSI6dHJ1ZSwiY29sb3IiOiJyYW5nZS1jdXN0b20ifV0sInhBeGlzIjoiY2l0eSIsIm1heHBvaW50cyI6IiIsInRpbWVzY2FsZSI6IiIsInNvcnQiOiIiLCJzZXJpZXNCcmVha2Rvd24iOiJyb29tX3R5cGUiLCJjb25maWciOnsiZGF0YXNldCI6ImFpcmJuYi1saXN0aW5ncyIsIm9wdGlvbnMiOnsiZGlzanVuY3RpdmUuaG9zdF92ZXJpZmljYXRpb25zIjp0cnVlLCJkaXNqdW5jdGl2ZS5hbWVuaXRpZXMiOnRydWUsImRpc2p1bmN0aXZlLmZlYXR1cmVzIjp0cnVlfX19XSwidGltZXNjYWxlIjoiIiwiZGlzcGxheUxlZ2VuZCI6dHJ1ZSwiYWxpZ25Nb250aCI6dHJ1ZX0%3D&location=16,41.38377,2.15774&basemap=jawg.streets)
+
+![](descargar.png)
+
+```{r}
+airbnb<-read.csv('airbnb-listings.csv',sep = ';')
+options(repr.plot.height=4,repr.plot.width=6,repr.plot.res = 300)
+```
+
+1.  Vamos a quedarnos con las columnas de mayor interés: 'City','Room.Type','Neighbourhood','Accommodates','Bathrooms','Bedrooms','Beds','Price','Square.Feet','Guests.Included','Extra.People','Review.Scores.Rating','Latitude', 'Longitude' Nos quedarmos solo con las entradas de Madrid para Room.Type=="Entire home/apt" y cuyo barrio (Neighbourhood) no está vacio '' Podemos eliminar las siguientes columnas que ya no son necesarias: "Room.Type",'City' Llama a nuevo dataframe df_madrid.
+```{r}
+df_madrid <- airbnb[
+  airbnb$City == "Madrid" &
+  airbnb$Room.Type == "Entire home/apt" &
+  airbnb$Neighbourhood != "",
+  c("Neighbourhood", "Accommodates", "Bathrooms", "Bedrooms", "Beds", 
+    "Price", "Square.Feet", "Guests.Included", "Extra.People", 
+    "Review.Scores.Rating", "Latitude", "Longitude")
+]
+```
+
+------------------------------------------------------------------------
+
+2.  Crea una nueva columna llamada Square.Meters a partir de Square.Feet. Recuerda que un pie cuadrado son 0.092903 metros cuadrados.
+```{r}
+df_madrid$Square.Meters <- df_madrid$Square.Feet * 0.092903
+```
+
+------------------------------------------------------------------------
+
+3.  ¿Que porcentaje de los apartamentos no muestran los metros cuadrados? Es decir, ¿cuantos tienen NA en Square.Meters?
+```{r}
+# Número total de apartamentos
+total <- nrow(df_madrid)
+
+# Número de apartamentos con NA en Square.Meters
+faltan_metros <- sum(is.na(df_madrid$Square.Meters))
+
+# Porcentaje
+porcentaje_na <- (faltan_metros / total) * 100
+
+# Mostramos el resultado
+porcentaje_na
+```
+
+------------------------------------------------------------------------
+
+4.  De todos los apartamentos que tienen un valor de metros cuadrados diferente de NA ¿Que porcentaje de los apartamentos tienen 0 metros cuadrados?
+```{r}
+# Filtrar los que tienen metros cuadrados conocidos (no NA)
+conocidos <- df_madrid[!is.na(df_madrid$Square.Meters), ]
+
+# Número total de apartamentos con metros cuadrados conocidos
+total_conocidos <- nrow(conocidos)
+
+# Número de apartamentos con 0 metros cuadrados
+metros_cero <- sum(conocidos$Square.Meters == 0) 
+
+# Porcentaje
+porcentaje_cero <- (metros_cero / total_conocidos) * 100
+
+# Mostramos el resultado
+porcentaje_cero
+```
+
+------------------------------------------------------------------------
+
+5.  Reemplazar todos los 0m\^2 por NA
+```{r}
+df_madrid$Square.Meters[df_madrid$Square.Meters == 0] <- NA
+```
+
+------------------------------------------------------------------------
+
+Hay muchos NAs, vamos a intentar crear un modelo que nos prediga cuantos son los metros cuadrados en función del resto de variables para tratar de rellenar esos NA. Pero **antes de crear el modelo** vamos a hacer: \* pintar el histograma de los metros cuadrados y ver si tenemos que filtrar algún elemento más. \* crear una variable sintética nueva basada en la similitud entre barrios que usaremos en nuestro modelo.
+
+6.  Pinta el histograma de los metros cuadrados y ver si tenemos que filtrar algún elemento más
+```{r}
+hist(df_madrid$Square.Meters,
+     breaks = 50,  # Más detalle
+     col = "red",
+     main = "Distribución de metros cuadrados",
+     xlab = "Metros cuadrados",
+     ylab = "Frecuencia")
+
+
+# Crear un nuevo dataframe solo con valores razonables
+df_madrid_modelo <- df_madrid[
+  df_madrid$Square.Meters >= 20 &
+  df_madrid$Square.Meters <= 250,
+]
+```
+
+------------------------------------------------------------------------
+
+7.  Asigna el valor NA a la columna Square.Meters de los apartamentos que tengan menos de 20 m\^2
+```{r}
+df_madrid$Square.Meters[df_madrid$Square.Meters < 20] <- NA
+```
+
+------------------------------------------------------------------------
+
+8.  Existen varios Barrios que todas sus entradas de Square.Meters son NA, vamos a eliminar del dataset todos los pisos que pertenecen a estos barrios.
+```{r}
+# Paso 1: Calcular qué barrios tienen todos los valores de Square.Meters como NA
+barrios_todos_na <- names(which(tapply(df_madrid$Square.Meters, df_madrid$Neighbourhood, function(x) all(is.na(x)))))
+
+# Paso 2: Filtrar el dataframe excluyendo esos barrios
+df_madrid <- df_madrid[!(df_madrid$Neighbourhood %in% barrios_todos_na), ]
+```
+
+    ------------------------------------------------------------------------
+
+9.  ¿Tienen todos los barrios los mismos metros cuadrados de media? ¿Con que test lo comprobarías?
+```{r}
+# Asegurarse de quitar los NA en Square.Meters antes del test
+anova_data <- df_madrid[!is.na(df_madrid$Square.Meters), ]
+
+# Aplicar ANOVA
+anova_result <- aov(Square.Meters ~ Neighbourhood, data = anova_data)
+
+# Ver resumen del test
+summary(anova_result)
+```
+
+    ------------------------------------------------------------------------
+
+10. Vamos a agrupar los barrios por metros cuadrados. Podemos usar una matriz de similaridad de Tukey. Muestra como de similares o diferentes son los barrios si nos fijámos únicamente en los metros cuadrados de los pisos. ¿Como se diferencia la media del Barrio A al Barrio B? (Es decir, cual sería el pvalor suponiendo una H0 en la que las medias son iguales)
+```{r}
+# Test de comparaciones múltiples de Tukey
+tukey_result <- TukeyHSD(anova_result)
+
+# Mostrar resultados
+tukey_result
+```
+
+------------------------------------------------------------------------
+
+11. En el punto anterior has creado una matriz de p-valores que indica como de parecidos son dos barrios. Si su pvalor es bajo significa que los barrios son diferentes, si es alto significa que los barrios se parecen. Esta matriz la podemos usar como matriz de distancia si restamos el pvalor a 1. Es decir si usamos como distancia 1-pvalor. De esta forma barrios con un pvalor alto tendrán una distancia mayor que aquellos con un pvalor bajo. Usando esta última métrica como matriz de distancias dibuja un dendrograma de los diferentes barrios.
+```{r}
+# Extraemos solo la parte de los p-valores del resultado de Tukey
+pvalores <- tukey_result$Neighbourhood[, "p adj"]
+
+# Convertimos los nombres "BarrioA-BarrioB" en matriz
+comparaciones <- strsplit(names(pvalores), "-")
+barrios <- unique(unlist(comparaciones))
+
+# Crear matriz vacía
+matriz_p <- matrix(1, nrow = length(barrios), ncol = length(barrios),
+                   dimnames = list(barrios, barrios))
+
+# Rellenamos la matriz con los p-valores de las comparaciones
+for (i in seq_along(pvalores)) {
+  par <- comparaciones[[i]]
+  matriz_p[par[1], par[2]] <- pvalores[i]
+  matriz_p[par[2], par[1]] <- pvalores[i]  # simétrica
+}
+# Convertimos la matriz de p-valores en una matriz de distancia
+distancia <- 1 - matriz_p
+```
+
+
+```{r}
+# Convertimos a objeto de distancia
+dist_obj <- as.dist(distancia)
+
+# Clustering jerárquico
+cluster_barrio <- hclust(dist_obj)
+
+# Dibujar dendrograma
+plot(cluster_barrio, main = "Dendrograma de Barrios por Similitud de m²",
+     xlab = "Barrios", ylab = "Distancia (1 - pvalor)", sub = "", cex = 0.7)
+```
+
+------------------------------------------------------------------------
+
+10. ¿Que punto de corte sería el aconsejable?, ¿cuantos clusters aparecen?
+```{r}
+# Cortar el árbol en diferentes alturas
+grupos <- cutree(cluster_barrio, h = 0.95)
+
+# ¿Cuántos clusters hay?
+length(unique(grupos))
+
+```
+
+------------------------------------------------------------------------
+
+11. Vamos a crear una nueva columna en el dataframe df_madrid con un nuevo identificador marcado por los clusters obtenidos. Esta columna la llamaremos neighb_id
+```{r}
+
+# Creamos la nueva columna 'neighb_id' en el dataframe
+df_madrid$neighb_id <- grupos[df_madrid$Neighbourhood]
+
+```
+
+------------------------------------------------------------------------
+
+12. Vamos a crear dos grupos, uno test y otro train.
+```{r}
+
+library(caTools)
+
+# Filtrar solo los datos con metros cuadrados conocidos
+df_modelo <- df_madrid[!is.na(df_madrid$Square.Meters), ]
+
+# Semilla para reproducibilidad
+set.seed(123)
+
+# División 80% train, 20% test
+split <- sample.split(df_modelo$Square.Meters, SplitRatio = 0.8)
+
+train <- subset(df_modelo, split == TRUE)
+test  <- subset(df_modelo, split == FALSE)
+```
+
+------------------------------------------------------------------------
+
+13. Tratamos de predecir los metros cuadrados en función del resto de columnas del dataframe.
+
+```{r}
+# Crear el modelo de regresión lineal
+modelo <- lm(Square.Meters ~ Accommodates + Bathrooms + Bedrooms + Beds + Price + 
+               Guests.Included + Extra.People + Review.Scores.Rating + 
+               Latitude + Longitude + neighb_id,
+             data = train)
+
+# Ver resumen del modelo
+summary(modelo)
+```
+
+```{r}
+# 1. Predicción sobre el conjunto de test
+predicciones <- predict(modelo, newdata = test)
+
+# 2. Crear un dataframe con valores reales y predichos
+resultados <- data.frame(
+  Real = test$Square.Meters,
+  Predicho = predicciones
+)
+
+# 3. Mostrar las primeras filas para verificar
+head(resultados)
+
+# 4. Dibujar gráfico de Predicción vs Realidad
+plot(resultados$Real, resultados$Predicho,
+     xlab = "Valor Real", ylab = "Predicción",
+     main = "Predicción vs Realidad",
+     pch = 16, col = "blue")
+abline(0, 1, col = "red", lty = 2)  # línea identidad
+
+```
+
+------------------------------------------------------------------------
+
+14. Evaluar la calidad de vuestro modelo
+
+```{r}
+sum(is.na(resultados$Real))
+sum(is.na(resultados$Predicho))
+```
+
+```{r}
+# Filtrar filas completas
+resultados_filtrado <- resultados[complete.cases(resultados), ]
+
+# Recalcular métricas
+real <- resultados_filtrado$Real
+pred <- resultados_filtrado$Predicho
+
+mae <- mean(abs(real - pred))
+rmse <- sqrt(mean((real - pred)^2))
+ss_total <- sum((real - mean(real))^2)
+ss_res <- sum((real - pred)^2)
+r2 <- 1 - (ss_res / ss_total)
+
+cat("MAE:", round(mae,2), "m²\n")
+cat("RMSE:", round(rmse,2), "m²\n")
+cat("R²:", round(r2,4), "\n")
+
+
+```
+
+------------------------------------------------------------------------
+
+15. Si tuvieramos un anuncio de un apartamento para 6 personas (Accommodates), con 1 baño, con un precio de 80€/noche y 3 habitaciones en el barrio de Sol, con 3 camas y un review de 80. ¿Cuantos metros cuadrados tendría? Si tu modelo necesita algúna variable adicional puedes inventartela dentro del rango de valores del dataset. ¿Como varía sus metros cuadrados con cada habitación adicional?
+```{r}
+# Crear un nuevo registro
+nuevo_apart <- data.frame(
+  Accommodates = 6,
+  Bathrooms = 1,
+  Bedrooms = 3,
+  Beds = 3,
+  Price = 80,
+  Guests.Included = 2,
+  Extra.People = 20,
+  Review.Scores.Rating = 80,
+  Latitude = 40.4167,
+  Longitude = -3.70325,
+  neighb_id = 1
+)
+
+# Predicción de metros cuadrados
+pred_metros <- predict(modelo, newdata = nuevo_apart)
+pred_metros
+
+```
+```{r}
+# Crear escenarios con Bedrooms de 3 a 6
+escenarios <- nuevo_apart[rep(1, 4), ]   # duplicamos la fila 4 veces
+escenarios$Bedrooms <- 3:6               # cambiamos número de habitaciones
+
+# Predicciones para cada escenario
+pred_series <- predict(modelo, newdata = escenarios)
+data.frame(Habitaciones = 3:6, Metros_Predichos = pred_series)
+
+```
+
+------------------------------------------------------------------------
+
+16. Rellenar los Square.Meters con valor NA con el estimado con el modelo anterior.
+```{r}
+# 1. Filtrar las filas con NA en metros cuadrados
+faltantes <- is.na(df_madrid$Square.Meters)
+
+# 2. Crear un subconjunto solo con esas filas
+df_pred <- df_madrid[faltantes, ]
+
+# 3. Eliminar filas con NA en las variables usadas por el modelo
+df_pred <- df_pred[complete.cases(df_pred[, c("Accommodates","Bathrooms","Bedrooms",
+                                             "Beds","Price","Guests.Included",
+                                             "Extra.People","Review.Scores.Rating",
+                                             "Latitude","Longitude","neighb_id")]), ]
+
+# 4. Predecir para las filas completas
+pred_na <- predict(modelo, newdata = df_pred)
+
+# 5. Rellenar en el dataframe original
+df_madrid$Square.Meters[rownames(df_pred)] <- pred_na
+
+# 6. Comprobar NA restantes
+sum(is.na(df_madrid$Square.Meters))
+
+```
+
+------------------------------------------------------------------------
